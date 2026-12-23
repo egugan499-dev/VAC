@@ -1,0 +1,689 @@
+{
+  "name": "AI Course Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Hi! I am your AI Course Assistant. Ask me a question about the course study material.",
+        "options": {
+          "loadPreviousSession": "memory",
+          "responseMode": "responseNodes"
+        }
+      },
+      "id": "a334dd20-a740-4e39-a319-3a7e1552f83e",
+      "name": "Chat Trigger",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        112
+      ],
+      "webhookId": "0fdb5d00-fd15-4011-bca6-861623ee01d8"
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 10
+      },
+      "id": "d0be42bd-9a36-49ed-9f15-a456b4fd5dbc",
+      "name": "Conversational Memory (Chat)",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        80,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "sessionId",
+              "value": "={{ $json.sessionId }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "question",
+              "value": "={{ String($json.chatInput ?? '').trim() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "60d45605-9b1e-4cc8-a340-5fe5a97da239",
+      "name": "Edit Fields (Prepare Input)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        400,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b1",
+              "name": "sessionId",
+              "value": "={{ $json.sessionId }}",
+              "type": "string"
+            },
+            {
+              "id": "b2",
+              "name": "question",
+              "value": "={{ $json.question }}",
+              "type": "string"
+            },
+            {
+              "id": "b4",
+              "name": "studyMaterial",
+              "value": "=== Document: Intro to Machine Learning | Page: 1 ===\nMachine learning is a branch of artificial intelligence where computers learn patterns from data instead of being given fixed rules. A machine learning model is trained on examples and then used to make predictions on new data.\n\nThere are three main types of machine learning: supervised learning, unsupervised learning and reinforcement learning.\n\n=== Document: Intro to Machine Learning | Page: 2 ===\nSupervised learning uses labelled data. Each training example has an input and a correct answer (the label). The model learns to map inputs to labels. Example from the course: predicting whether an email is spam or not spam from emails that were already marked by users.\n\nUnsupervised learning uses data without labels. The model looks for structure in the data on its own. Example from the course: grouping customers with similar buying habits into clusters.\n\n=== Document: Intro to Machine Learning | Page: 3 ===\nOverfitting happens when a model learns the training data too closely, including its noise, and therefore performs poorly on new data. Underfitting happens when a model is too simple to capture the pattern in the data.\n\nTo check for overfitting, the data is split into a training set and a test set. The model is trained on the training set and its accuracy is measured on the test set. A large gap between the two results is a sign of overfitting.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3f8c1aa3-9b81-46bb-a687-976d2ce7e937",
+      "name": "Study Material Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        624,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split the study material into small sections, keeping Document / Page references.\nconst item = $input.all()[0].json;\nconst sd = $getWorkflowStaticData('global');\nconst history = (sd.sessions && sd.sessions[String(item.sessionId)]) || [];\nconst material = String(item.studyMaterial || '');\nconst lines = material.split(/\\r?\\n/);\nconst markerRe = /^===\\s*Document:\\s*(.+?)\\s*\\|\\s*Page:?\\s*(\\S+)\\s*===\\s*$/i;\nconst sections = [];\nlet doc = 'Study material';\nlet page = 'n/a';\nlet buf = [];\n\nconst makeSection = (text) => ({\n  sectionId: 'S' + (sections.length + 1),\n  document: doc,\n  page: page,\n  text: text,\n});\n\nconst flush = () => {\n  const text = buf.join('\\n').trim();\n  buf = [];\n  if (!text) return;\n  const paras = text.split(/\\n\\s*\\n/);\n  let cur = '';\n  for (const p of paras) {\n    const t = p.trim();\n    if (!t) continue;\n    if (cur && (cur.length + t.length) > 700) {\n      sections.push(makeSection(cur));\n      cur = t;\n    } else {\n      cur = cur ? cur + '\\n\\n' + t : t;\n    }\n  }\n  if (cur) sections.push(makeSection(cur));\n};\n\nfor (const line of lines) {\n  const m = line.match(markerRe);\n  if (m) {\n    flush();\n    doc = m[1];\n    page = m[2];\n  } else {\n    buf.push(line);\n  }\n}\nflush();\n\nreturn [{\n  json: {\n    sessionId: item.sessionId,\n    question: item.question,\n    chatHistory: history,\n    sections: sections,\n    sectionCount: sections.length,\n    materialStatus: sections.length ? 'loaded' : 'empty',\n  },\n}];"
+      },
+      "id": "ccf526e9-380d-45c4-b941-971dbd929081",
+      "name": "Code (Text Processing)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lightweight keyword search over the sections (not RAG: no embeddings, no vector store).\nconst d = $input.all()[0].json;\nconst question = String(d.question || '').trim();\nconst sections = Array.isArray(d.sections) ? d.sections : [];\n\nconst stop = new Set(['the','and','for','are','was','were','what','which','who','whom','whose','when','where','why','how','does','did','has','have','had','this','that','these','those','with','from','into','about','can','could','would','should','you','your','our','their','them','they','its','not','but','any','all','too','also','than','then','there','here','tell','explain','give','please','mean','means','between','difference','define','definition','example','examples','more','again','another','one','use','used','using','make','makes','get','gets','each','such','very','just','some','like']);\nconst stem = (w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w);\nconst tokenize = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9\\s-]/g, ' ').split(/\\s+/).filter((w) => w.length > 2 && !stop.has(w)).map(stem);\n\n// Conversation history (used only to understand follow-up questions, never as a fact source)\nconst hist = Array.isArray(d.chatHistory) ? d.chatHistory : [];\nconst turns = hist.map((m) => {\n  if (m && m.human !== undefined) return { role: 'Student', text: String(m.human) };\n  if (m && m.ai !== undefined) return { role: 'Assistant', text: String(m.ai) };\n  return null;\n}).filter(Boolean).slice(-6);\nconst lastStudent = turns.filter((t) => t.role === 'Student').slice(-1)[0];\n\nconst qTerms = Array.from(new Set(tokenize(question)));\nconst followUp = !!lastStudent && (qTerms.length < 3 || /\\b(it|its|that|this|they|them|those|these|more|again|another|example)\\b/i.test(question));\nconst hTerms = followUp ? Array.from(new Set(tokenize(lastStudent.text))).filter((t) => !qTerms.includes(t)) : [];\n\nlet reason = '';\nif (!question) reason = 'missing_question';\nelse if (!sections.length) reason = 'no_material';\n\nconst scored = [];\nif (!reason) {\n  for (const s of sections) {\n    const toks = tokenize(s.document + ' ' + s.text);\n    const freq = {};\n    for (const t of toks) freq[t] = (freq[t] || 0) + 1;\n    let score = 0;\n    for (const t of qTerms) if (freq[t]) score += 2 * (1 + Math.log(1 + freq[t]));\n    for (const t of hTerms) if (freq[t]) score += 1 * (1 + Math.log(1 + freq[t]));\n    if (score >= 2) scored.push({ s: s, score: score });\n  }\n  scored.sort((a, b) => b.score - a.score);\n}\nconst top = scored.length ? scored.filter((x) => x.score >= scored[0].score * 0.3).slice(0, 3) : [];\nif (!reason && !top.length) reason = 'not_found';\n\nconst relevant = !reason;\nconst passages = top.map((x) => ({ sectionId: x.s.sectionId, document: x.s.document, page: x.s.page, text: x.s.text, score: Math.round(x.score * 100) / 100 }));\nconst sources = Array.from(new Set(passages.map((p) => p.document + ', page ' + p.page)));\n\nconst messages = {\n  missing_question: 'I did not receive a question. Please type your question about the course study material.',\n  no_material: 'The study material is not loaded right now, so I cannot answer. Please contact your course administrator.',\n  not_found: 'I could not find information about that in the supplied study material, so I cannot answer it reliably. Try rephrasing with terms used in the course, or ask about another topic from the material.',\n};\n\nlet llmPrompt = '';\nif (relevant) {\n  const historyText = turns.length ? turns.map((t) => t.role + ': ' + t.text).join('\\n') : '(no previous conversation)';\n  const excerpts = passages.map((p) => '[Source: ' + p.document + ', page ' + p.page + ']\\n' + p.text).join('\\n\\n---\\n\\n');\n  llmPrompt = 'Previous conversation (only to understand follow-up questions; it is NOT a source of facts):\\n' + historyText +\n    '\\n\\n=== STUDY MATERIAL EXCERPTS ===\\n' + excerpts +\n    '\\n\\n=== STUDENT QUESTION ===\\n' + question +\n    '\\n\\nAnswer using only the study material excerpts above and cite the document and page for each point. If they do not contain enough information, say so clearly.';\n}\n\nreturn [{\n  json: {\n    sessionId: d.sessionId,\n    question: question,\n    relevant: relevant,\n    searchStatus: relevant ? 'match_found' : reason,\n    retrievalStatus: relevant ? ('retrieved_' + passages.length + '_passages') : 'no_content_retrieved',\n    passageCount: passages.length,\n    followUpDetected: followUp,\n    historyTurns: turns.length,\n    passages: passages,\n    sourcesText: sources.join('; '),\n    fallbackReason: reason,\n    fallbackMessage: reason ? messages[reason] : '',\n    llmPrompt: llmPrompt,\n  },\n}];"
+      },
+      "id": "317159fd-ee2c-4c31-8cd0-1ccfccbf1766",
+      "name": "Code (Keyword Search)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.relevant }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8e07ff1f-1ada-40b1-abb1-8585ac9c24d4",
+      "name": "IF (Relevant Content Found?)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1296,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.llmPrompt }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are an AI Course Assistant.\n\nAnswer questions strictly using the supplied study material.\n\nNever invent facts or academic information.\n\nExplain concepts in simple English.\n\nUse headings and bullet points where appropriate.\n\nProvide examples only when supported by the supplied material.\n\nInclude document and page references when available.\n\nIf the material does not contain sufficient information, clearly state that.\n\nDo not use unsupported external knowledge."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "id": "0cf8e1d7-9a6e-492d-b8c4-22c68efe0256",
+      "name": "Basic LLM Chain",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        928,
+        128
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "5d9ccc63-ebf7-446e-8147-8a4d366cd7f5",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1008,
+        352
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6AS0ykiHbHBkOPXg",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Basic sanity checks only. These do NOT guarantee the answer is factually correct.\nconst ctx = $('Code (Keyword Search)').item.json;\nconst raw = $json.text;\nconst issues = [];\nif (!ctx.question) issues.push('missing_question');\nif (!ctx.relevant || !ctx.passageCount) issues.push('missing_supporting_content');\nconst modelFailed = !!$json.error || raw === undefined || raw === null;\nif (modelFailed) issues.push('model_failed');\nconst answer = typeof raw === 'string' ? raw.trim() : '';\nif (!modelFailed && !answer) issues.push('empty_response');\nconst valid = issues.length === 0;\n\nreturn {\n  json: {\n    sessionId: ctx.sessionId,\n    question: ctx.question,\n    searchStatus: ctx.searchStatus,\n    retrievalStatus: ctx.retrievalStatus,\n    sourcesText: valid ? ctx.sourcesText : '',\n    answerValid: valid,\n    checkIssues: issues.join(','),\n    aiStatus: modelFailed ? 'failed' : (answer ? 'generated' : 'empty'),\n    finalAnswer: answer,\n    fallbackStatus: valid ? 'none' : issues.join(','),\n    finalStatus: valid ? 'success' : 'fallback',\n  },\n};"
+      },
+      "id": "b95d372d-5a06-4934-9e29-fd56cda02850",
+      "name": "Code (Basic Answer Checks)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.answerValid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9914cfca-de37-4913-99f5-db8d409a7642",
+      "name": "IF (Answer Check)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1504,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "responseText",
+              "value": "={{ $json.finalAnswer }}{{ $json.sourcesText ? '\\n\\n**Sources:** ' + $json.sourcesText + '\\n\\n_This answer is generated from the supplied study material. Please verify important details in the original document._' : '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "3811fa05-6b47-4d05-9081-487107af8c80",
+      "name": "Edit Fields (Format Response)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1680,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d1",
+              "name": "finalAnswer",
+              "value": "Sorry, I could not produce a reliable answer from the study material this time. Please try rephrasing your question or ask again.",
+              "type": "string"
+            },
+            {
+              "id": "d2",
+              "name": "sourcesText",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a85682c9-da4c-4d4f-baeb-9e6e0ddc67e7",
+      "name": "Safe Fallback Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1408,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "finalAnswer",
+              "value": "={{ $json.fallbackMessage }}",
+              "type": "string"
+            },
+            {
+              "id": "c2",
+              "name": "aiStatus",
+              "value": "skipped_no_content",
+              "type": "string"
+            },
+            {
+              "id": "c3",
+              "name": "fallbackStatus",
+              "value": "={{ $json.fallbackReason }}",
+              "type": "string"
+            },
+            {
+              "id": "c4",
+              "name": "finalStatus",
+              "value": "fallback",
+              "type": "string"
+            },
+            {
+              "id": "c5",
+              "name": "sourcesText",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "07e4ecfa-6a44-4d71-89b3-512e8e7b41fd",
+      "name": "Fallback Response (No Content)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1408,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Keeps the last turns of each student's session so follow-up questions work.\nconst sd = $getWorkflowStaticData('global');\nif (!sd.sessions) sd.sessions = {};\nconst sid = String($json.sessionId || 'unknown');\nconst hist = sd.sessions[sid] || [];\nif ($json.question) {\n  hist.push({ human: String($json.question) });\n  hist.push({ ai: String($json.finalAnswer || '').slice(0, 1500) });\n}\nsd.sessions[sid] = hist.slice(-20);\nreturn { json: { sessionId: sid, historySaved: true } };"
+      },
+      "id": "09570ae3-0ece-4fe4-a0b9-912e5633b6a0",
+      "name": "Code (Save Session History)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "dataToSave": {
+          "values": [
+            {
+              "key": "session_id",
+              "value": "={{ $json.sessionId }}"
+            },
+            {
+              "key": "student_question",
+              "value": "={{ $json.question }}"
+            },
+            {
+              "key": "search_status",
+              "value": "={{ $json.searchStatus }}"
+            },
+            {
+              "key": "retrieved_content_status",
+              "value": "={{ $json.retrievalStatus }}"
+            },
+            {
+              "key": "ai_generation_status",
+              "value": "={{ $json.aiStatus }}"
+            },
+            {
+              "key": "final_response_status",
+              "value": "={{ $json.finalStatus }}"
+            },
+            {
+              "key": "error_or_fallback_status",
+              "value": "={{ $json.fallbackStatus }}"
+            }
+          ]
+        }
+      },
+      "id": "7a38c828-4361-4819-b60d-5796936a70ac",
+      "name": "Execution State / Logging",
+      "type": "n8n-nodes-base.executionData",
+      "typeVersion": 1.1,
+      "position": [
+        1904,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "message": "={{ $json.responseText }}",
+        "options": {
+          "memoryConnection": true
+        }
+      },
+      "id": "adb73479-7199-48f8-ab2c-5d3dc0c5eac7",
+      "name": "Respond to Chat",
+      "type": "@n8n/n8n-nodes-langchain.chat",
+      "typeVersion": 1.3,
+      "position": [
+        2128,
+        400
+      ],
+      "webhookId": "8ddbe9be-07f2-498d-903a-966046a636b5"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Chat Trigger').item.json.sessionId }}",
+        "contextWindowLength": 10
+      },
+      "id": "31aaebd7-2ddd-45fb-ad80-1f0c2c21c3e2",
+      "name": "Conversational Memory (Reply)",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        2208,
+        624
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Chat Trigger": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields (Prepare Input)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversational Memory (Chat)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Chat Trigger",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields (Prepare Input)": {
+      "main": [
+        [
+          {
+            "node": "Study Material Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Study Material Input": {
+      "main": [
+        [
+          {
+            "node": "Code (Text Processing)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code (Text Processing)": {
+      "main": [
+        [
+          {
+            "node": "Code (Keyword Search)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code (Keyword Search)": {
+      "main": [
+        [
+          {
+            "node": "IF (Relevant Content Found?)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF (Relevant Content Found?)": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback Response (No Content)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code (Basic Answer Checks)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code (Basic Answer Checks)": {
+      "main": [
+        [
+          {
+            "node": "IF (Answer Check)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF (Answer Check)": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields (Format Response)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Safe Fallback Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields (Format Response)": {
+      "main": [
+        [
+          {
+            "node": "Code (Save Session History)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Execution State / Logging",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safe Fallback Response": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields (Format Response)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback Response (No Content)": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields (Format Response)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execution State / Logging": {
+      "main": [
+        [
+          {
+            "node": "Respond to Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversational Memory (Reply)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Respond to Chat",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a063b053-8675-4903-943c-9a92dcc79039",
+  "meta": {
+    "instanceId": "8f01e54fe6b27a85e5ccb30ff05d0f86f78e31cc8c0d7cdedc8cf2b378a3aa2e"
+  },
+  "nodeGroups": [
+    {
+      "id": "3441c321-fac5-4f9d-864b-fccfe2ac134f",
+      "name": "Search study material",
+      "nodeIds": [
+        "60d45605-9b1e-4cc8-a340-5fe5a97da239",
+        "3f8c1aa3-9b81-46bb-a687-976d2ce7e937",
+        "ccf526e9-380d-45c4-b941-971dbd929081",
+        "317159fd-ee2c-4c31-8cd0-1ccfccbf1766",
+        "8e07ff1f-1ada-40b1-abb1-8585ac9c24d4"
+      ],
+      "description": "Reads the question and session history, splits the supplied material into sections and finds passages matching the question by keywords"
+    },
+    {
+      "id": "4821e82d-b2ff-4811-b0a6-b57a699a7d2f",
+      "name": "Generate checked answer",
+      "nodeIds": [
+        "0cf8e1d7-9a6e-492d-b8c4-22c68efe0256",
+        "5d9ccc63-ebf7-446e-8147-8a4d366cd7f5",
+        "b95d372d-5a06-4934-9e29-fd56cda02850",
+        "9914cfca-de37-4913-99f5-db8d409a7642"
+      ],
+      "description": "Writes a simple-English answer from the passages, then runs basic checks on the reply"
+    },
+    {
+      "id": "ee4d1fd8-e6c2-4301-b2d1-d4384b96d2d6",
+      "name": "Log and reply",
+      "nodeIds": [
+        "3811fa05-6b47-4d05-9081-487107af8c80",
+        "09570ae3-0ece-4fe4-a0b9-912e5633b6a0",
+        "7a38c828-4361-4819-b60d-5796936a70ac",
+        "adb73479-7199-48f8-ab2c-5d3dc0c5eac7",
+        "31aaebd7-2ddd-45fb-ad80-1f0c2c21c3e2"
+      ],
+      "description": "Adds source references, saves session history, records execution status, replies in chat"
+    }
+  ],
+  "id": "wOCYeyr5GDrlpWUK",
+  "tags": []
+}
