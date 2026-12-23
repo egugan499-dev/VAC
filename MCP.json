@@ -1,0 +1,144 @@
+{
+  "name": "MCP",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "132af34e-d287-46c2-9ae1-eafde389f706",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -560,
+        0
+      ],
+      "webhookId": "a00eb6ba-218c-4fdc-b4d6-4d79de72608e"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "e991e61d-ee8b-494c-9f5f-fe58fcc3546e",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -288,
+        -160
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5d890e23-89b1-475c-9a55-7f7db79963f3",
+      "name": "Simple Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        32,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "endpointUrl": "https://api.githubcopilot.com/mcp/",
+        "authentication": "bearerAuth",
+        "options": {}
+      },
+      "id": "7c1d2f4a-3b5e-4a6f-9d8c-1e2f3a4b5c6d",
+      "name": "GitHub MCP",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        48,
+        336
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "TSePPVPLSRotI9Ru",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatDeepSeek",
+      "typeVersion": 1.1,
+      "position": [
+        -416,
+        48
+      ],
+      "id": "2109cc51-9101-4ecb-a950-d33d2fc57ff1",
+      "name": "DeepSeek Chat Model",
+      "credentials": {
+        "deepSeekApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitHub MCP": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DeepSeek Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5269e99b-b3a2-4beb-a48e-c79f201c2370",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8f01e54fe6b27a85e5ccb30ff05d0f86f78e31cc8c0d7cdedc8cf2b378a3aa2e"
+  },
+  "nodeGroups": [],
+  "id": "UitQ8FGqRyYWuYfb",
+  "tags": []
+}
